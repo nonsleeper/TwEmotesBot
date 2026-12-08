@@ -318,12 +318,34 @@
 
   const byKey = Object.fromEntries(GREETING_ANIMATIONS.map(a => [a.key, a]));
 
-  // Запускает анимацию появления на элементе; возвращает Animation или null
+  // Запускает анимацию появления на элементе; возвращает Animation или null.
+  // После окончания (и если OBS так и не довёл анимацию) снимаем clip-path/transform:
+  // иначе «сердце» и другие переходы могут оставить эмоут вырезанным в ноль.
   function playGreetingAnimation(el, key) {
     const anim = byKey[key];
     if (!anim || !anim.keyframes || !el.animate) return null;
     el.style.transformOrigin = anim.origin || "50% 50%";
-    return el.animate(anim.keyframes, { fill: "backwards", ...anim.options });
+    let running;
+    try {
+      running = el.animate(anim.keyframes, { fill: "backwards", ...anim.options });
+    } catch (err) {
+      return null;
+    }
+    const release = () => {
+      el.style.clipPath = "";
+      el.style.filter = "";
+      el.style.transform = "";
+      el.style.opacity = "";
+    };
+    running.addEventListener("finish", release);
+    const duration = Number(anim.options && anim.options.duration) || 1000;
+    setTimeout(() => {
+      if (running.playState !== "finished") {
+        try { running.cancel(); } catch (e) {}
+      }
+      release();
+    }, duration + 150);
+    return running;
   }
 
   // Случайная анимация из выбранных, по возможности не та же, что в прошлый раз

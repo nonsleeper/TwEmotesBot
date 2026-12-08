@@ -456,13 +456,20 @@ server.on('upgrade', (request, socket, head) => {
   }
 });
 
+// Если в момент приветствия оверлей перезагружается (OBS обновил страницу), сокет ещё закрыт
+// и событие раньше просто терялось: ни картинки, ни звука. Держим его, пока страница не подключится.
+let pendingGreeting = null;
+
 function broadcastGreeting(data) {
   const payload = JSON.stringify(data);
+  let delivered = 0;
   for (const client of wssGreeting.clients) {
     if (client.readyState === WebSocket.OPEN) {
       client.send(payload);
+      delivered++;
     }
   }
+  pendingGreeting = delivered ? null : { payload, at: Date.now() };
 }
 
 function broadcastEmotes(data) {
@@ -490,6 +497,10 @@ const sendHello = (ws) => ws.send(JSON.stringify({ type: "hello", version: OVERL
 wssGreeting.on("connection", (ws) => {
   console.log("[WS] Greeting overlay connected");
   sendHello(ws);
+  if (pendingGreeting && Date.now() - pendingGreeting.at < 10000) {
+    ws.send(pendingGreeting.payload);
+    pendingGreeting = null;
+  }
 });
 
 wssEmotes.on("connection", (ws) => {

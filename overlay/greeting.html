@@ -221,6 +221,36 @@
       }
     }
 
+    // Стабильный адрес, без нового ?t= на каждый показ. В OBS два уникальных адреса
+    // (картинка и звук) в одном кадре иногда заканчиваются тем, что уходит только один запрос.
+    function mediaUrl(url) {
+      if (/^https?:\/\//i.test(url)) return url;
+      const path = url.startsWith("/") ? url : "/" + url;
+      return encodeURI(path);
+    }
+
+    function startGreetingAudio(sound, volume, onDuration) {
+      const audio = document.createElement("audio");
+      audio.preload = "auto";
+      audio.volume = Math.min(1, Math.max(0, Number.isFinite(volume) ? volume : 0.7));
+      const tryPlay = () => audio.play().catch(err => console.error("[AUDIO] Play failed:", err));
+      audio.addEventListener("loadedmetadata", () => {
+        if (Number.isFinite(audio.duration)) onDuration(audio.duration * 1000);
+      });
+      // play() до загрузки в OBS иногда отменяет сам запрос — тогда звука нет и в логе пусто
+      audio.addEventListener("canplay", tryPlay, { once: true });
+      audio.addEventListener("error", () => {
+        if (audio.dataset.retried) return;
+        audio.dataset.retried = "1";
+        const src = audio.src;
+        audio.src = src + (src.includes("?") ? "&" : "?") + "retry=1";
+      }, { once: true });
+      audio.src = mediaUrl(sound);
+      document.body.appendChild(audio);
+      if (audio.readyState >= 2) tryPlay();
+      return audio;
+    }
+
     async function processQueue() {
       if (current || greetingQueue.length === 0) return;
 
@@ -230,58 +260,9 @@
       const item = { container: null, audio: null, timer: null };
       current = item;
 
-      await ensureGreetingFont(style.fontFamily, weight);
-      if (current !== item) return; // пока грузился шрифт, показ отменили (предпросмотр)
-
-      const container = document.createElement("div");
-      container.className = "greeting-container";
-      const inner = document.createElement("div"); // анимируется он, а не контейнер с translate(-50%, -50%)
-      inner.className = "greeting-inner";
-      container.appendChild(inner);
-
-      // эмоута может не быть (провайдер недоступен и в кэше нет) — тогда только текст
-      const emoteSize = data.url ? Math.min(340, Math.max(40, Number(style.emoteSize) || 300)) : 0;
-      const img = document.createElement("img");
-      img.className = "greeting-emote";
-      img.style.width = img.style.height = emoteSize + "px";
-      if (data.url) img.src = data.url + (PREVIEW ? "" : "?t=" + Date.now());
-      else img.style.display = "none";
-
-      const username = document.createElement("div");
-      username.className = "greeting-username";
-      const template = String(style.template || "").trim() || "{user}";
-      username.textContent = template.replace(/\{user\}/g, data.user);
-      username.style.fontFamily = `"${style.fontFamily}", Arial, sans-serif`;
-      username.style.fontWeight = weight;
-      username.style.color = style.color;
-      username.style.textShadow = buildTextShadow(style);
-
-      if (data.url) inner.appendChild(img);
-      inner.appendChild(username);
-      document.body.appendChild(container);
-      item.container = container;
-      item.inner = inner;
-      fitText(username, Number(style.fontSize) || 36, Math.max(40, 400 - emoteSize - 25));
-
-      // случайная из выбранных анимаций (старый конфиг мог прислать одну строку animation)
-      lastAnimation = pickGreetingAnimation(style.animations || style.animation, lastAnimation);
-      playGreetingAnimation(inner, lastAnimation);
-
-      let audioDuration = 0;
-      if (data.sound) {
-        const audio = document.createElement("audio");
-        audio.src = "/" + data.sound + "?t=" + Date.now();
-        audio.volume = Math.min(1, Math.max(0, Number.isFinite(data.volume) ? data.volume : 0.7));
-        document.body.appendChild(audio);
-        item.audio = audio;
-        audio.addEventListener("loadedmetadata", () => {
-          audioDuration = audio.duration * 1000;
-        });
-        audio.play().catch(err => console.error("[AUDIO] Play failed:", err));
-      }
-
-      // Показываем не меньше заданного времени и не меньше длины звука
       const minMs = Number.isFinite(data.displayMs) ? data.displayMs : DEFAULT_DISPLAY_MS;
+      let audioDuration = 0;
+      const startedAt = Date.now();
       const tick = () => {
         if (current !== item) return;
         const left = Math.max(minMs, audioDuration) - (Date.now() - startedAt);
@@ -292,8 +273,73 @@
         finishCurrent(false);
         setTimeout(processQueue, OUT_MS);
       };
-      const startedAt = Date.now();
-      item.timer = setTimeout(tick, Math.min(minMs, 500));
+
+      try {
+        await ensureGreetingFont(style.fontFamily, weight);
+        if (current !== item) return; // пока грузился шрифт, показ отменили (предпросмотр)
+
+        const container = document.createElement("div");
+        container.className = "greeting-container";
+        const inner = document.createElement("div"); // анимируется он, а не контейнер с translate(-50%, -50%)
+        inner.className = "greeting-inner";
+        container.appendChild(inner);
+
+        // эмоута может не быть (провайдер недоступен и в кэше нет) — тогда только текст
+        const emoteSize = data.url ? Math.min(340, Math.max(40, Number(style.emoteSize) || 300)) : 0;
+        const img = document.createElement("img");
+        img.className = "greeting-emote";
+        img.style.width = img.style.height = emoteSize + "px";
+        if (data.url) {
+          const src = mediaUrl(data.url);
+          img.addEventListener("error", () => {
+            if (img.dataset.retried) {
+              img.style.display = "none";
+              return;
+            }
+            img.dataset.retried = "1";
+            img.src = src + (src.includes("?") ? "&" : "?") + "retry=1";
+          });
+          img.src = src;
+        } else {
+          img.style.display = "none";
+        }
+
+        const username = document.createElement("div");
+        username.className = "greeting-username";
+        const template = String(style.template || "").trim() || "{user}";
+        username.textContent = template.replace(/\{user\}/g, data.user);
+        username.style.fontFamily = `"${style.fontFamily}", Arial, sans-serif`;
+        username.style.fontWeight = weight;
+        username.style.color = style.color;
+        username.style.textShadow = buildTextShadow(style);
+
+        if (data.url) inner.appendChild(img);
+        inner.appendChild(username);
+        document.body.appendChild(container);
+        item.container = container;
+        item.inner = inner;
+        fitText(username, Number(style.fontSize) || 36, Math.max(40, 400 - emoteSize - 25));
+
+        // случайная из выбранных анимаций (старый конфиг мог прислать одну строку animation)
+        lastAnimation = pickGreetingAnimation(style.animations || style.animation, lastAnimation);
+        try {
+          playGreetingAnimation(inner, lastAnimation);
+        } catch (err) {
+          console.error("[GREET] Animation failed:", err);
+        }
+
+        if (data.sound) {
+          // чуть позже картинки, чтобы OBS не выбросил одну из двух загрузок
+          setTimeout(() => {
+            if (current !== item) return;
+            item.audio = startGreetingAudio(data.sound, data.volume, (ms) => { audioDuration = ms; });
+          }, 60);
+        }
+      } catch (err) {
+        console.error("[GREET] Failed to show:", err);
+      }
+
+      if (current === item) item.timer = setTimeout(tick, Math.min(minMs, 500));
     }
   </script>
 </body>
