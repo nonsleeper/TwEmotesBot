@@ -26,6 +26,7 @@ let config = {
   emoteBoostOnSameFromDifferentUser: true,
   emoteBoostScalePercent: 20,
   greetingExpireDays: 1,
+  greetingBroadcasterAlways: false,
   oldFilesExpireDays: 7,
   emoteDisplaySeconds: 6,
   emoteSize: 150,
@@ -157,6 +158,7 @@ const EMOTE_SPAM_WINDOW_MS = config.emoteSpamWindow * 1000;
 const EMOTE_BOOST_ON_SAME_FROM_DIFFERENT_USER = config.emoteBoostOnSameFromDifferentUser !== false;
 const EMOTE_BOOST_SCALE_STEP = Math.max(0, Number(config.emoteBoostScalePercent ?? 20)) / 100;
 const GREETING_EXPIRE_MS = config.greetingExpireDays * 24 * 60 * 60 * 1000;
+const GREETING_BROADCASTER_ALWAYS = config.greetingBroadcasterAlways === true;
 const OLD_FILES_EXPIRE_MS = config.oldFilesExpireDays * 24 * 60 * 60 * 1000;
 
 const clampNum = (value, min, max, fallback) => {
@@ -1480,6 +1482,12 @@ function warnMissingGreetingEmotes() {
   }
 }
 
+function isChannelBroadcaster(tags) {
+  const login = String(tags && tags.username || "").toLowerCase();
+  if (login && login === String(CHANNEL).toLowerCase()) return true;
+  return Boolean(tags && tags.badges && tags.badges.broadcaster);
+}
+
 function hasUserGreeted(username) {
   const lowerUser = username.toLowerCase();
   const greetTime = greetedUsers.get(lowerUser);
@@ -1996,12 +2004,14 @@ client.on("message", async (channel, tags, message, self) => {
       .filter(Boolean);
 
     const hasGreeting = MODULES.greetings && GREETING_KEYWORDS.some(keyword => wordsLower.includes(keyword));
+    // стример этого канала может здороваться сколько угодно раз — счётчик на него не смотрит
+    const broadcasterRepeat = GREETING_BROADCASTER_ALWAYS && isChannelBroadcaster(tags);
 
-    if (hasGreeting && !hasUserGreeted(username)) {
+    if (hasGreeting && (broadcasterRepeat || !hasUserGreeted(username))) {
       // без доступного эмоута приветствие всё равно показываем — одним текстом
       const greetingEmote = getRandomGreetingEmote() || { code: null, url: null };
       {
-        console.log(`[GREET] ${username} greeted for the first time!${greetingEmote.url ? "" : " (no emote available, text only)"}`);
+        console.log(`[GREET] ${username} greeted${broadcasterRepeat ? " (broadcaster, counter ignored)" : " for the first time!"}${greetingEmote.url ? "" : " (no emote available, text only)"}`);
         const soundFile = getGreetingSoundForUser(username);
         broadcastGreeting({
           type: "greeting",
@@ -2013,7 +2023,7 @@ client.on("message", async (channel, tags, message, self) => {
           displayMs: GREETING_DISPLAY_MS,
           volume: GREETING_VOLUME,
         });
-        markUserGreeted(username);
+        if (!broadcasterRepeat) markUserGreeted(username);
       }
     } else if (hasGreeting) {
       console.log(`[GREET] ${username} already greeted (skipping)`);

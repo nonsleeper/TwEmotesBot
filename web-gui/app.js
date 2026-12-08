@@ -27,7 +27,7 @@ const MAX_LOG_LINES = 2000;
 // Какие ключи конфига на какой вкладке (для бейджей несохранённых изменений)
 const KEY_TAB = {
   channel: 'connection', twitchClientId: 'connection', twitchClientSecret: 'connection', port: 'connection',
-  greetingKeywords: 'greetings', greetingEmotes: 'greetings', greetingExpireDays: 'greetings', oldFilesExpireDays: 'greetings',
+  greetingKeywords: 'greetings', greetingEmotes: 'greetings', greetingExpireDays: 'greetings', greetingBroadcasterAlways: 'greetings', oldFilesExpireDays: 'greetings',
   emoteSpamLimit: 'emotes', emoteSpamWindow: 'emotes', emoteBoostOnSameFromDifferentUser: 'emotes',
   emoteBoostScalePercent: 'emotes', emoteBlacklist: 'emotes', emoteExcludeZones: 'emotes', emoteDisplaySeconds: 'emotes', emoteSize: 'emotes',
   greetingDisplaySeconds: 'greetings', greetingVolume: 'greetings', greetingFontFamily: 'greetings',

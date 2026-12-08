@@ -9,6 +9,7 @@
   "emoteBoostOnSameFromDifferentUser": true,
   "emoteBoostScalePercent": 20,
   "greetingExpireDays": 1,
+  "greetingBroadcasterAlways": false,
   "greetingKeywords": [
     "привет",
     "здарова",
